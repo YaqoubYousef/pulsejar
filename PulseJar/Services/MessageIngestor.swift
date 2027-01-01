@@ -31,6 +31,7 @@ enum MessageIngestor {
         }
         let outcome = ingest(message, context: context)
         refreshBadge(context)
+        WidgetSync.refresh(context)
         if outcome.status == .needsReview {
             Notifier.notify(title: "Needs review", body: outcome.summary)
         }

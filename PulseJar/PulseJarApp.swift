@@ -33,6 +33,8 @@ struct LaunchContainer: View {
 }
 
 struct RootView: View {
+    @Environment(\.modelContext) private var context
+    @Environment(\.scenePhase) private var scenePhase
     @Query private var entries: [LedgerEntry]
     @AppStorage(Appearance.storageKey) private var appearance: Appearance = .dark
 
@@ -57,6 +59,9 @@ struct RootView: View {
         .onAppear {
             Notifier.requestAuthorization()
             KeyboardDismissal.install()
+        }
+        .onChange(of: scenePhase, initial: true) { _, _ in
+            WidgetSync.refresh(context)
         }
         .onChange(of: pendingCount, initial: true) { _, count in
             Notifier.updateBadge(count)

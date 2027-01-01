@@ -15,8 +15,10 @@ targets:
     platform: iOS
     sources:
       - path: PulseJar
+      - path: Shared
     dependencies:
       - package: PulseJarCore
+      - target: PulseJarWidget
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.personal.pulsejar
@@ -34,6 +36,32 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
         INFOPLIST_KEY_NSUserNotificationsUsageDescription: Lets the app tell you when a bank message needs your review.
         CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: Support/AppGroup.entitlements
+
+  PulseJarWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: PulseJarWidget
+      - path: Shared
+    dependencies:
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    settings:
+      base:
+        # Must stay under the app's identifier.
+        PRODUCT_BUNDLE_IDENTIFIER: com.personal.pulsejar.widget
+        PRODUCT_NAME: PulseJarWidget
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        SWIFT_STRICT_CONCURRENCY: minimal
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: Support/Widget-Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: PulseJar
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: Support/AppGroup.entitlements
 
 schemes:
   PulseJar:
