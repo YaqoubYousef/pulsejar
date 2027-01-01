@@ -54,6 +54,9 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             build
 
+      - name: Add the app group
+        run: .github/scripts/sign_app_group.sh build/Build/Products/Release-iphoneos/PulseJar.app
+
       - name: Package IPA
         run: |
           mkdir Payload
