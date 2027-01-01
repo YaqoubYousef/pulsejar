@@ -1,3 +1,4 @@
+import PulseJarCore
 import SwiftData
 import SwiftUI
 
@@ -73,11 +74,24 @@ struct EntriesView: View {
             filter.matches(entry) && (query.isEmpty || entry.searchText.contains(query) || Money.editableText(entry.amount).contains(query))
         }
         let byDay = Dictionary(grouping: filtered) { Calendar.current.startOfDay(for: $0.date) }
-        return byDay.keys.sorted(by: >).map { DayGroup(day: $0, entries: byDay[$0] ?? []) }
+        return byDay.keys.sorted(by: >).map { DayGroup(day: $0, entries: Ledger.newestFirst(byDay[$0] ?? [])) }
+    }
+
+    /// Balance after each entry, from the point of view of the account it was recorded in.
+    private var balancesAfter: [UUID: Decimal] {
+        var result: [UUID: Decimal] = [:]
+        for account in Set(entries.compactMap(\.account)) {
+            let changes = Ledger.balanceChanges(for: account, in: entries)
+            for entry in entries where entry.account == account {
+                result[entry.id] = changes[entry.id]?.after
+            }
+        }
+        return result
     }
 
     var body: some View {
         let groups = groups
+        let balancesAfter = balancesAfter
 
         List {
             Section {
@@ -101,7 +115,7 @@ struct EntriesView: View {
             ForEach(groups) { group in
                 Section {
                     ForEach(group.entries) { entry in
-                        EntryLink(entry: entry)
+                        EntryLink(entry: entry, balanceAfter: balancesAfter[entry.id])
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                 // No destructive role: that would hide the row before the confirmation.
                                 Button {

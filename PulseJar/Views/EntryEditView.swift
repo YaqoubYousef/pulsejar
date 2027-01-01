@@ -304,6 +304,10 @@ struct EntryEditView: View {
             }
             .cardRows()
 
+            if let entry = mode.entry {
+                EntryBalanceSection(entry: entry)
+            }
+
             if !isAdding {
                 Section {
                     Button("Delete transaction", role: .destructive) {

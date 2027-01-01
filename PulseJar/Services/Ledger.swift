@@ -26,6 +26,33 @@ enum Ledger {
         }
     }
 
+    /// The account's balance around each of its entries, by entry id.
+    static func balanceChanges(for account: Account, in entries: [LedgerEntry]) -> [UUID: BalanceChange] {
+        let steps = entries
+            .filter { $0.account == account || $0.toAccount == account }
+            .map { $0.step(for: account) }
+        return RunningBalance.changes(opening: account.openingBalance, steps: steps)
+    }
+
+    /// Newest first, in the same order the running balance is worked out.
+    static func newestFirst(_ entries: [LedgerEntry]) -> [LedgerEntry] {
+        entries
+            .map { (entry: $0, step: $0.step(for: nil)) }
+            .sorted { RunningBalance.Step.isInOrder($1.step, $0.step) }
+            .map(\.entry)
+    }
+
+    /// The balance at the end of `day`. Nil before the account's first day, when nothing is known.
+    static func balance(of account: Account, in entries: [LedgerEntry], endOf day: Date, calendar: Calendar = .current) -> Decimal? {
+        let own = entries.filter { $0.account == account || $0.toAccount == account }
+        let firstDay = calendar.startOfDay(for: min(own.map(\.date).min() ?? account.createdAt, account.createdAt))
+        let start = calendar.startOfDay(for: day)
+        guard start >= firstDay, let next = calendar.date(byAdding: .day, value: 1, to: start) else {
+            return nil
+        }
+        return own.filter { $0.date < next }.reduce(account.openingBalance) { $0 + $1.effect(on: account) }
+    }
+
     /// The latest balance the bank reported for this account.
     static func latestBankBalance(of account: Account, in entries: [LedgerEntry]) -> (date: Date, balance: Decimal)? {
         var latest: (date: Date, balance: Decimal)?
@@ -210,6 +237,11 @@ enum Ledger {
 }
 
 extension LedgerEntry {
+    /// This entry as one step of `account`'s running balance.
+    func step(for account: Account?) -> RunningBalance.Step {
+        .init(id: id, date: date, createdAt: createdAt, change: account.map { effect(on: $0) } ?? 0)
+    }
+
     /// How much this entry changes `account`'s balance. Reversed entries change nothing.
     func effect(on account: Account) -> Decimal {
         guard status != .reversed else {

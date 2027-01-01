@@ -19,7 +19,7 @@ struct AccountDetailView: View {
     @State private var addingEntry = false
 
     private var accountEntries: [LedgerEntry] {
-        entries.filter { $0.account == account || $0.toAccount == account }
+        Ledger.newestFirst(entries.filter { $0.account == account || $0.toAccount == account })
     }
 
     /// End-of-day balance for the last 30 days.
@@ -39,6 +39,8 @@ struct AccountDetailView: View {
     }
 
     var body: some View {
+        let changes = Ledger.balanceChanges(for: account, in: entries)
+
         List {
             Section {
                 VStack(alignment: .leading, spacing: 4) {
@@ -99,7 +101,7 @@ struct AccountDetailView: View {
                         .foregroundStyle(.secondary)
                 }
                 ForEach(accountEntries) { entry in
-                    EntryLink(entry: entry, perspective: account)
+                    EntryLink(entry: entry, perspective: account, balanceAfter: changes[entry.id]?.after)
                 }
             }
             .cardRows()
