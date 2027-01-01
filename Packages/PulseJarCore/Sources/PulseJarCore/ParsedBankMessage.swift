@@ -15,6 +15,10 @@ public struct ParsedBankMessage: Equatable, Sendable {
         case reversal(from: String)
         /// Money left `account` in an internal transfer (`حركة تحويل` + `من حساب:`).
         case transferOut
+        /// Cash deposited into the account, e.g. at an ATM (`إيداع صراف <place>`).
+        case deposit(location: String)
+        /// Cash withdrawn from the account, e.g. at an ATM (`سحب صراف <place>`).
+        case withdrawal(location: String)
         /// Money arrived in `account` from an internal transfer (`حركة تحويل` + `إلى حساب:`).
         case transferIn
         /// Has an amount but a format we don't know yet.
@@ -47,12 +51,22 @@ public struct ParsedBankMessage: Equatable, Sendable {
 
     public var direction: Direction {
         switch kind {
-        case .purchase, .cliqOut, .transferOut:
+        case .purchase, .cliqOut, .transferOut, .withdrawal:
             return .moneyOut
-        case .cliqIn, .salary, .reversal, .transferIn:
+        case .cliqIn, .salary, .reversal, .transferIn, .deposit:
             return .moneyIn
         case .unrecognized:
             return .unknown
+        }
+    }
+
+    /// Where a cash deposit or withdrawal happened, e.g. the ATM's branch.
+    public var location: String? {
+        switch kind {
+        case .deposit(let place), .withdrawal(let place):
+            return place.isEmpty ? nil : place
+        default:
+            return nil
         }
     }
 
@@ -61,7 +75,7 @@ public struct ParsedBankMessage: Equatable, Sendable {
         switch kind {
         case .purchase(let name), .cliqOut(let name), .cliqIn(let name), .salary(let name), .reversal(let name):
             return name.isEmpty ? nil : name
-        case .transferOut, .transferIn, .unrecognized:
+        case .deposit, .withdrawal, .transferOut, .transferIn, .unrecognized:
             return nil
         }
     }
@@ -77,6 +91,8 @@ public struct ParsedBankMessage: Equatable, Sendable {
         case .reversal: kindCode = "reversal"
         case .transferOut: kindCode = "transferOut"
         case .transferIn: kindCode = "transferIn"
+        case .deposit: kindCode = "deposit"
+        case .withdrawal: kindCode = "withdrawal"
         case .unrecognized: kindCode = "unrecognized"
         }
         return [

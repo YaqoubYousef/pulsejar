@@ -110,6 +110,10 @@ struct EntryEditView: View {
     // MARK: - Derived state
 
     private var isBankEntry: Bool { mode.entry?.source == .bankMessage }
+    /// Bank-recorded amount, direction and account stay fixed once confirmed. While an entry is still
+    /// waiting for review everything can change, since the message may have been read the wrong way.
+    private var isLocked: Bool { isBankEntry && mode.entry?.status != .needsReview }
+    private var currency: String { primaryAccount?.currency ?? Money.defaultCurrency }
     private var isAdjustment: Bool { mode.entry?.kind == .adjustment }
     private var isAdding: Bool { mode.entry == nil }
     private var activeAccounts: [Account] { accounts.filter { !$0.isArchived || $0 == primaryAccount || $0 == otherAccount } }
@@ -192,7 +196,7 @@ struct EntryEditView: View {
                             Text(account.name).tag(Optional(account))
                         }
                     }
-                    .disabled(isBankEntry)
+                    .disabled(isLocked)
 
                     if purpose == .transfer && !isAdjustment {
                         Picker(otherLabel, selection: $otherAccount) {
@@ -353,7 +357,7 @@ struct EntryEditView: View {
         guard let parsedAmount else {
             return "Save"
         }
-        return "Save \(parsedAmount.money())"
+        return "Save \(parsedAmount.money(currency))"
     }
 
     private var detailsSummary: String {
@@ -377,10 +381,10 @@ struct EntryEditView: View {
             }
             .pickerStyle(.segmented)
             .frame(maxWidth: 180)
-            .disabled(isBankEntry)
+            .disabled(isLocked)
 
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                if isBankEntry {
+                if isLocked {
                     Image(systemName: "lock.fill")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -393,10 +397,10 @@ struct EntryEditView: View {
                     .keyboardType(.decimalPad)
                     .focused($amountFocused)
                     .fixedSize()
-                    .disabled(isBankEntry)
+                    .disabled(isLocked)
                     .foregroundStyle(flow == .moneyIn ? Theme.positive : Color.primary)
                     .accessibilityLabel("Amount")
-                Text("JOD")
+                Text(currency)
                     .font(.headline)
                     .foregroundStyle(.secondary)
             }
@@ -464,6 +468,10 @@ struct EntryEditView: View {
         }
         if purpose == .transfer, !isAdjustment, otherAccount == nil || otherAccount == primary {
             errorMessage = "Choose the other account of the transfer."
+            return
+        }
+        if purpose == .transfer, !isAdjustment, let other = otherAccount, other.currency != primary.currency {
+            errorMessage = "\(primary.name) is in \(primary.currency) and \(other.name) is in \(other.currency). Transfers between currencies aren't supported yet — record an expense in one account and income in the other."
             return
         }
         if purpose == .debt, !isAdjustment, person == nil, newPersonName.trimmed.isEmpty {

@@ -81,7 +81,7 @@ struct ReviewView: View {
             }
 
             VStack(spacing: 4) {
-                MoneyText(amount: entry.signedAmount, signed: true, showsCurrency: true, size: 40, weight: .bold)
+                MoneyText(amount: entry.signedAmount, signed: true, showsCurrency: true, currency: entry.currency, size: 40, weight: .bold)
                     .foregroundStyle(entry.signedAmount > 0 ? Theme.positive : Color.primary)
                 Text(prompt(for: entry))
                     .font(.subheadline)
@@ -91,12 +91,27 @@ struct ReviewView: View {
 
             answers(for: entry)
 
-            NavigationLink {
-                EntryEditView(mode: .review(entry))
-            } label: {
-                Text("More options…")
-                    .font(.subheadline.weight(.medium))
-                    .padding(.vertical, 6)
+            HStack(spacing: 20) {
+                if [.expense, .income, .debtGiven, .debtReceived].contains(entry.kind) {
+                    Button {
+                        withAnimation(.snappy) {
+                            ReviewResolver.flipDirection(of: entry, context: context)
+                        }
+                        Haptics.tap()
+                    } label: {
+                        Label(entry.signedAmount < 0 ? "It's money in" : "It's money out", systemImage: "arrow.up.arrow.down")
+                            .font(.subheadline.weight(.medium))
+                            .padding(.vertical, 6)
+                    }
+                }
+
+                NavigationLink {
+                    EntryEditView(mode: .review(entry))
+                } label: {
+                    Label("Edit everything", systemImage: "square.and.pencil")
+                        .font(.subheadline.weight(.medium))
+                        .padding(.vertical, 6)
+                }
             }
         }
     }
@@ -105,6 +120,7 @@ struct ReviewView: View {
         switch ReviewResolver.question(for: entry) {
         case .purchase(let merchant): return "What did you buy at \(merchant.capitalized)?"
         case .cliqIn, .cliqOut: return "What was it?"
+        case .deposit(let location): return "Where did this money come from?" + (location.isEmpty ? "" : "\n\(location.capitalized)")
         case .other: return entry.note.isEmpty ? "Check what this was" : entry.note
         }
     }
@@ -120,11 +136,13 @@ struct ReviewView: View {
             cliqAnswers(entry, counterparty: name, incoming: false)
         case .purchase(let merchant):
             purchaseAnswers(entry, merchant: merchant)
+        case .deposit:
+            depositAnswers(entry)
         case .other:
             NavigationLink {
                 EntryEditView(mode: .review(entry))
             } label: {
-                ChoiceLabel(icon: "square.and.pencil", tint: Theme.accent, title: "Open the editor", subtitle: "Choose the type, accounts and amount", suggested: true)
+                ChoiceLabel(icon: "square.and.pencil", tint: Theme.accent, title: "Open the editor", subtitle: "Choose the direction, type, account and amount", suggested: true)
             }
             .buttonStyle(.plain)
         }
@@ -180,6 +198,45 @@ struct ReviewView: View {
                     icon: incoming ? "briefcase.fill" : "cart.fill",
                     tint: incoming ? Theme.positive : Theme.accent,
                     title: incoming ? "Income" : "Expense",
+                    subtitle: "Choose a category",
+                    showsChevron: true
+                )
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    @ViewBuilder
+    private func depositAnswers(_ entry: LedgerEntry) -> some View {
+        VStack(spacing: 10) {
+            if let cash = cashAccount, cash != entry.account {
+                Button {
+                    resolve(entry, .cashSwapIn(cash: cash))
+                } label: {
+                    ChoiceLabel(
+                        icon: "banknote",
+                        tint: Theme.neutral,
+                        title: "I deposited my own cash",
+                        subtitle: "Moves money from \(cash.name) into \(entry.account?.name ?? "the bank")",
+                        suggested: true
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+
+            Menu {
+                ForEach(categories.filter { $0.kind == .income }) { category in
+                    Button {
+                        resolve(entry, .income(category))
+                    } label: {
+                        Label(category.name, systemImage: category.icon)
+                    }
+                }
+            } label: {
+                ChoiceLabel(
+                    icon: "briefcase.fill",
+                    tint: Theme.positive,
+                    title: "Income",
                     subtitle: "Choose a category",
                     showsChevron: true
                 )

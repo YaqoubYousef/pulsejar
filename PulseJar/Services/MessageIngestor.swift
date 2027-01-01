@@ -72,7 +72,7 @@ enum MessageIngestor {
             return IngestOutcome(status: .duplicate, summary: "Already recorded.")
         }
 
-        let (account, isNewAccount) = resolveAccount(mask: message.account, context: context)
+        let (account, isNewAccount) = resolveAccount(mask: message.account, currency: message.currency, context: context)
         let existingEntries = (try? context.fetch(FetchDescriptor<LedgerEntry>())) ?? []
         let amountText = message.amount.money(message.currency)
 
@@ -168,6 +168,31 @@ enum MessageIngestor {
                 summary = "Transfer \(amountText) into \(account.name)"
             }
 
+        case .deposit(let location):
+            // Usually your own cash going into the bank, but it may be someone else's money: ask.
+            entry = newEntry(.income, from: message, account: account, context: context)
+            entry.merchant = location.isEmpty ? "Cash deposit" : location
+            entry.status = .needsReview
+            status = .needsReview
+            summary = "Cash deposit \(amountText)" + (location.isEmpty ? "" : " at \(location)")
+
+        case .withdrawal(let location):
+            let place = location.isEmpty ? "" : " at \(location)"
+            if let cash = cashAccount(excluding: account, context: context) {
+                entry = newEntry(.transfer, from: message, account: account, context: context)
+                entry.toAccount = cash
+                entry.counterparty = location.isEmpty ? nil : location
+                entry.status = .confirmed
+                status = .recorded
+                summary = "Cash withdrawal \(amountText)\(place) → \(cash.name)"
+            } else {
+                entry = newEntry(.expense, from: message, account: account, context: context)
+                entry.status = .needsReview
+                entry.note = "Cash withdrawal\(place)"
+                status = .needsReview
+                summary = "Cash withdrawal \(amountText)\(place)"
+            }
+
         case .unrecognized:
             entry = newEntry(.expense, from: message, account: account, context: context)
             entry.status = .needsReview
@@ -208,19 +233,26 @@ enum MessageIngestor {
     }
 
     /// Finds the account for a masked number, creating it the first time it appears.
-    private static func resolveAccount(mask: String?, context: ModelContext) -> (Account, Bool) {
+    private static func resolveAccount(mask: String?, currency: String, context: ModelContext) -> (Account, Bool) {
         let accounts = (try? context.fetch(FetchDescriptor<Account>(sortBy: [SortDescriptor(\.sortOrder)]))) ?? []
         if let mask, let match = accounts.first(where: { $0.bankMask == mask }) {
             return (match, false)
         }
-        if mask == nil, let bank = accounts.first(where: { $0.kind == .bank && !$0.isArchived }) {
+        if mask == nil, let bank = accounts.first(where: { $0.kind == .bank && !$0.isArchived && $0.currency == currency })
+            ?? accounts.first(where: { $0.kind == .bank && !$0.isArchived }) {
             return (bank, false)
         }
         let label = mask.map { "Bank \($0.prefix(4))" } ?? "Bank"
         let account = Account(name: label, kind: .bank, sortOrder: (accounts.map(\.sortOrder).max() ?? 0) + 1)
         context.insert(account)
         account.bankMask = mask
+        account.currency = currency
         return (account, true)
+    }
+
+    private static func cashAccount(excluding account: Account, context: ModelContext) -> Account? {
+        let accounts = (try? context.fetch(FetchDescriptor<Account>(sortBy: [SortDescriptor(\.sortOrder)]))) ?? []
+        return accounts.first { $0.kind == .cash && !$0.isArchived && $0 != account && $0.currency == account.currency }
     }
 
     private static func categoryForMerchant(_ merchant: String, context: ModelContext) -> EntryCategory? {

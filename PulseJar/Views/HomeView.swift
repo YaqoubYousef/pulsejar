@@ -17,8 +17,11 @@ struct HomeView: View {
     private var visibleAccounts: [Account] { accounts.filter { !$0.isArchived } }
     private var pending: [LedgerEntry] { entries.filter { $0.status == .needsReview } }
 
-    private var total: Decimal {
-        visibleAccounts.reduce(Decimal(0)) { $0 + Ledger.balance(of: $1, in: entries) }
+    /// Balance per currency, the default currency first. Currencies are never added together.
+    private var totals: [CurrencyAmount] {
+        let items = visibleAccounts.map { CurrencyAmount(currency: $0.currency, amount: Ledger.balance(of: $0, in: entries)) }
+        let sums = Money.totals(items)
+        return sums.isEmpty ? [CurrencyAmount(currency: Money.defaultCurrency, amount: 0)] : sums
     }
 
     private var month: DateInterval? {
@@ -29,7 +32,8 @@ struct HomeView: View {
         guard let month else {
             return []
         }
-        return entries.filter { month.contains($0.date) && $0.status != .reversed }
+        // In and out this month are counted in the default currency only.
+        return entries.filter { month.contains($0.date) && $0.status != .reversed && $0.currency == Money.defaultCurrency }
     }
 
     private var monthIncome: Decimal {
@@ -109,8 +113,13 @@ struct HomeView: View {
                 Text("Total balance")
                     .font(.subheadline)
                     .foregroundStyle(Brand.cream.opacity(0.7))
-                MoneyText(amount: total, showsCurrency: true, size: 36, weight: .bold)
+                let balances = totals
+                MoneyText(amount: balances[0].amount, showsCurrency: true, currency: balances[0].currency, size: 36, weight: .bold)
                     .foregroundStyle(Brand.cream)
+                ForEach(balances.dropFirst()) { item in
+                    MoneyText(amount: item.amount, showsCurrency: true, currency: item.currency, size: 20, weight: .semibold)
+                        .foregroundStyle(Brand.cream.opacity(0.85))
+                }
             }
 
             HStack(spacing: 10) {
@@ -244,7 +253,13 @@ struct HomeView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-            MoneyText(amount: Ledger.balance(of: account, in: entries), size: 17, weight: .semibold)
+            MoneyText(
+                amount: Ledger.balance(of: account, in: entries),
+                showsCurrency: account.currency != Money.defaultCurrency,
+                currency: account.currency,
+                size: 17,
+                weight: .semibold
+            )
         }
         .padding(12)
         .frame(width: 140, alignment: .leading)
