@@ -66,6 +66,10 @@ public enum BankMessageParser {
             kind = .salary(from: fromName ?? "")
         } else if normalizedHeader.contains("شراء") {
             kind = .purchase(merchant: merchantName(in: headerText) ?? toName ?? "Purchase")
+        } else if normalizedHeader.contains("ايداع") {
+            kind = .deposit(location: atmLocation(in: headerText, after: "ايداع") ?? "")
+        } else if normalizedHeader.contains("سحب") {
+            kind = .withdrawal(location: atmLocation(in: headerText, after: "سحب") ?? "")
         } else if let fromAccount = value(in: fields, for: Key.fromAccount) {
             account = cleanAccountMask(fromAccount)
             kind = .transferOut
@@ -226,6 +230,21 @@ public enum BankMessageParser {
             return nil
         }
         let name = collapseSpaces(String(header[range.upperBound...]))
+        return name.isEmpty ? nil : name
+    }
+
+    /// `إيداع صراف Yasameen Branch ATM Amman JO` → `Yasameen Branch ATM Amman JO`.
+    private static func atmLocation(in header: String, after keyword: String) -> String? {
+        let normalized = normalizeArabic(header)
+        guard let range = normalized.range(of: keyword) else {
+            return nil
+        }
+        var words = normalized[range.upperBound...].split(separator: " ").map(String.init)
+        // Drop the "ATM" word: صراف or its variants.
+        while let first = words.first, ["صراف", "الصراف", "نقدي", "نقدا"].contains(first) {
+            words.removeFirst()
+        }
+        let name = words.joined(separator: " ")
         return name.isEmpty ? nil : name
     }
 

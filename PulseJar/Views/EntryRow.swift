@@ -40,7 +40,12 @@ struct EntryRow: View {
             Spacer(minLength: 8)
 
             VStack(alignment: .trailing, spacing: 2) {
-                MoneyText(amount: showsSign ? signed : entry.amount, signed: showsSign)
+                MoneyText(
+                    amount: showsSign ? signed : entry.amount,
+                    signed: showsSign,
+                    showsCurrency: entry.currency != Money.defaultCurrency,
+                    currency: entry.currency
+                )
                     .foregroundStyle(amountColor)
                     .strikethrough(entry.status == .reversed)
                 if entry.status == .needsReview {

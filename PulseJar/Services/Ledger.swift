@@ -109,6 +109,19 @@ enum Ledger {
         try? context.save()
     }
 
+    /// Corrects `account`'s balance by `difference`, without counting it as spending or income.
+    @MainActor
+    static func adjust(_ account: Account, by difference: Decimal, date: Date = .now, note: String, context: ModelContext) {
+        guard difference != 0 else {
+            return
+        }
+        let adjustment = LedgerEntry(kind: .adjustment, amount: difference, date: date)
+        context.insert(adjustment)
+        adjustment.account = account
+        adjustment.note = note
+        try? context.save()
+    }
+
     static func debtColor(_ balance: Decimal) -> Color {
         balance > 0 ? Theme.positive : balance < 0 ? Theme.accent : .secondary
     }
@@ -176,6 +189,11 @@ extension LedgerEntry {
             change += amount
         }
         return change
+    }
+
+    /// Currency of the account the money moved in.
+    var currency: String {
+        (account ?? toAccount)?.currency ?? Money.defaultCurrency
     }
 
     /// Signed amount without an account in mind. Transfers stay positive.

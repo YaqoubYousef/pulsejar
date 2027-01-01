@@ -8,3 +8,7 @@ Payload/
 xcuserdata/
 design/explorations/
 *-ipa-*.zip
+
+# Device pairing keys: never publish
+pairingFile*.plist
+*.mobiledevicepairing

@@ -39,6 +39,8 @@ enum ReviewResolver {
         case cliqOut(name: String)
         /// A card purchase whose merchant has no category yet.
         case purchase(merchant: String)
+        /// Cash deposited into the account (ATM or branch): your own cash, or income.
+        case deposit(location: String)
         /// Anything else (unmatched transfer halves, unknown messages): only the full editor can answer.
         case other
     }
@@ -49,6 +51,9 @@ enum ReviewResolver {
         }
         if let merchant = entry.merchant, entry.kind == .expense {
             return .purchase(merchant: merchant)
+        }
+        if let location = entry.merchant, entry.kind == .income {
+            return .deposit(location: location)
         }
         if let name = entry.counterparty, entry.note.isEmpty {
             switch entry.kind {
@@ -65,6 +70,19 @@ enum ReviewResolver {
         let key = counterparty.uppercased()
         return people.first { $0.bankName?.uppercased() == key }
             ?? people.first { $0.name.uppercased() == key }
+    }
+
+    /// Turns money out into money in and back, for messages read the wrong way.
+    /// The entry stays in Review so its question is asked again for the new direction.
+    static func flipDirection(of entry: LedgerEntry, context: ModelContext) {
+        switch entry.kind {
+        case .expense, .debtGiven: entry.kind = .income
+        case .income, .debtReceived: entry.kind = .expense
+        case .transfer, .adjustment: return
+        }
+        entry.category = nil
+        entry.person = nil
+        try? context.save()
     }
 
     static func apply(_ answer: Answer, to entry: LedgerEntry, context: ModelContext) {

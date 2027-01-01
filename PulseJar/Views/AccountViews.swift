@@ -14,6 +14,7 @@ struct AccountDetailView: View {
     @Environment(\.modelContext) private var context
     @Query(sort: \LedgerEntry.date, order: .reverse) private var entries: [LedgerEntry]
     @State private var editing = false
+    @State private var editingBalance = false
     @State private var addingEntry = false
 
     private var accountEntries: [LedgerEntry] {
@@ -50,6 +51,11 @@ struct AccountDetailView: View {
                     }
                 }
                 .padding(.vertical, 4)
+                Button {
+                    editingBalance = true
+                } label: {
+                    Label("Edit balance", systemImage: "slider.horizontal.3")
+                }
             }
             .cardRows()
 
@@ -59,15 +65,17 @@ struct AccountDetailView: View {
                         Label("Doesn't match the bank", systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(.yellow)
                             .font(.headline)
-                        Text("On \(mismatch.date.formatted(date: .abbreviated, time: .shortened)) the bank said \(mismatch.bankBalance.money()), but the app shows \(mismatch.appBalance.money()). A message may be missing — paste it in Settings → Paste bank messages, or match the bank balance.")
+                        Text("On \(mismatch.date.formatted(date: .abbreviated, time: .shortened)) the bank said \(mismatch.bankBalance.money(account.currency)), but the app shows \(mismatch.appBalance.money(account.currency)). A message may be missing — paste it in Settings → Paste bank messages, or match the bank balance.")
                             .font(.footnote)
                     }
                     Button("Match bank balance") {
-                        let adjustment = LedgerEntry(kind: .adjustment, amount: mismatch.bankBalance - mismatch.appBalance, date: mismatch.date)
-                        context.insert(adjustment)
-                        adjustment.account = account
-                        adjustment.note = "Matched to the bank balance"
-                        try? context.save()
+                        Ledger.adjust(
+                            account,
+                            by: mismatch.bankBalance - mismatch.appBalance,
+                            date: mismatch.date,
+                            note: "Matched to the bank balance",
+                            context: context
+                        )
                         Haptics.success()
                     }
                 }
@@ -99,6 +107,15 @@ struct AccountDetailView: View {
         }
         .sheet(isPresented: $editing) {
             NavigationStack { AccountEditView(account: account) }
+        }
+        .sheet(isPresented: $editingBalance) {
+            NavigationStack {
+                BalanceEditView(
+                    account: account,
+                    currentBalance: Ledger.balance(of: account, in: entries),
+                    mismatch: Ledger.mismatch(for: account, in: entries)
+                )
+            }
         }
         .sheet(isPresented: $addingEntry) {
             NavigationStack { EntryEditView(mode: .add, defaultAccount: account) }
@@ -135,7 +152,92 @@ struct AccountDetailView: View {
                 .foregroundStyle(.secondary)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Balance over the last 30 days, from \(Decimal(values.first ?? 0).spokenMoney()) to \(Decimal(values.last ?? 0).spokenMoney())")
+        .accessibilityLabel("Balance over the last 30 days, from \(Decimal(values.first ?? 0).spokenMoney(currency: account.currency)) to \(Decimal(values.last ?? 0).spokenMoney(currency: account.currency))")
+    }
+}
+
+/// Sets an account to the balance it really has. The difference is recorded as a balance adjustment.
+struct BalanceEditView: View {
+    let account: Account
+    let currentBalance: Decimal
+    let mismatch: BankBalanceMismatch?
+
+    @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
+    @State private var balanceText: String
+    @State private var note = ""
+    @FocusState private var balanceFocused: Bool
+
+    init(account: Account, currentBalance: Decimal, mismatch: BankBalanceMismatch?) {
+        self.account = account
+        self.currentBalance = currentBalance
+        self.mismatch = mismatch
+        _balanceText = State(initialValue: Money.editableText(currentBalance))
+    }
+
+    /// Nil while the text isn't a number.
+    private var difference: Decimal? {
+        Money.parse(balanceText).map { Money.decimal(Money.minor($0)) - currentBalance }
+    }
+
+    /// Cards and overdrawn accounts need a minus sign, which the decimal pad doesn't have.
+    private var allowsNegative: Bool {
+        account.kind == .card || currentBalance < 0
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("In the app now") {
+                    MoneyText(amount: currentBalance, showsCurrency: true, currency: account.currency)
+                }
+                LabeledContent("Real balance") {
+                    TextField("0.000", text: $balanceText)
+                        .keyboardType(allowsNegative ? .numbersAndPunctuation : .decimalPad)
+                        .multilineTextAlignment(.trailing)
+                        .monospacedDigit()
+                        .focused($balanceFocused)
+                }
+                LabeledContent("Difference") {
+                    MoneyText(amount: difference ?? 0, signed: true, showsCurrency: true, currency: account.currency)
+                }
+            } footer: {
+                Text("The difference is saved as a balance adjustment. It isn't counted as spending or income, and you can delete it from the account's transactions.")
+            }
+            .cardRows()
+            Section {
+                TextField("What happened? (optional)", text: $note, axis: .vertical)
+            }
+            .cardRows()
+        }
+        .themedBackground()
+        .navigationTitle("Edit balance")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel") { dismiss() }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Save", action: save)
+                    .disabled((difference ?? 0) == 0)
+            }
+        }
+        .onAppear { balanceFocused = true }
+    }
+
+    private func save() {
+        guard let difference, difference != 0 else {
+            return
+        }
+        // When this fixes exactly what the bank reported, date it there so the warning clears too.
+        var date = Date.now
+        if let mismatch, mismatch.bankBalance - mismatch.appBalance == difference {
+            date = mismatch.date
+        }
+        let reason = note.trimmed
+        Ledger.adjust(account, by: difference, date: date, note: reason.isEmpty ? "Balance edited by hand" : reason, context: context)
+        Haptics.success()
+        dismiss()
     }
 }
 
@@ -149,6 +251,8 @@ struct AccountEditView: View {
     @State private var name: String
     @State private var kind: AccountKind
     @State private var bankMask: String
+    @State private var currency: String
+    @State private var customCurrency: String
     @State private var openingText: String
     @State private var isArchived: Bool
     @State private var confirmingDelete = false
@@ -158,6 +262,8 @@ struct AccountEditView: View {
         _name = State(initialValue: account?.name ?? "")
         _kind = State(initialValue: account?.kind ?? .bank)
         _bankMask = State(initialValue: account?.bankMask ?? "")
+        _currency = State(initialValue: account?.currency ?? Money.defaultCurrency)
+        _customCurrency = State(initialValue: account.map { Money.commonCurrencies.contains($0.currency) ? "" : $0.currency } ?? "")
         _openingText = State(initialValue: Money.editableText(account?.openingBalance ?? 0))
         _isArchived = State(initialValue: account?.isArchived ?? false)
     }
@@ -171,6 +277,29 @@ struct AccountEditView: View {
                         Label(kind.title, systemImage: kind.icon).tag(kind)
                     }
                 }
+            }
+            .cardRows()
+            Section {
+                Picker("Currency", selection: $currency) {
+                    ForEach(currencyChoices, id: \.self) { code in
+                        Text(currencyLabel(code)).tag(code)
+                    }
+                }
+                TextField("Other currency code, e.g. CAD", text: $customCurrency)
+                    .onChange(of: customCurrency) { _, typed in
+                        let code = String(typed.uppercased().filter { $0.isASCII && $0.isLetter }.prefix(3))
+                        if code != typed {
+                            customCurrency = code
+                        } else if code.count == 3 {
+                            currency = code
+                        }
+                    }
+                    .textInputAutocapitalization(.characters)
+                    .autocorrectionDisabled()
+            } footer: {
+                Text(account != nil && !(account?.entries ?? []).isEmpty
+                    ? "Changing it only relabels the amounts; it doesn't convert them."
+                    : "Amounts in this account are in this currency. The total on Home adds up each currency on its own.")
             }
             .cardRows()
             Section {
@@ -224,6 +353,15 @@ struct AccountEditView: View {
         }
     }
 
+    private var currencyChoices: [String] {
+        Money.commonCurrencies.contains(currency) ? Money.commonCurrencies : Money.commonCurrencies + [currency]
+    }
+
+    private func currencyLabel(_ code: String) -> String {
+        let name = Locale.current.localizedString(forCurrencyCode: code)
+        return name.map { "\(code) · \($0)" } ?? code
+    }
+
     private func save() {
         let target: Account
         if let account {
@@ -236,6 +374,7 @@ struct AccountEditView: View {
         target.kind = kind
         let mask = bankMask.filter { !$0.isWhitespace }
         target.bankMask = mask.isEmpty ? nil : mask
+        target.currency = currency
         target.openingBalance = Money.parse(openingText) ?? 0
         target.isArchived = isArchived
         try? context.save()

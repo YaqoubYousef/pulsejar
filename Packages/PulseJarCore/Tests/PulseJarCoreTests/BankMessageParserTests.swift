@@ -165,4 +165,41 @@ final class BankMessageParserTests: XCTestCase {
         XCTAssertEqual(parsed.first?.kind, .reversal(from: "MOHAMMAD MAHMOUD MOSA GAITH"), "sorted oldest first")
         XCTAssertEqual(parsed.last?.kind, .cliqOut(to: "MOHAMMAD AHMAD MOHAMMAD HUSSEIN"))
     }
+
+    func testAtmCashDeposit() throws {
+        let message = try parse("""
+        إيداع صراف Yasameen Branch ATM Amman JO
+        المبلغ: 500.000 JOD
+        حساب: 1600*1380
+        تاريخ: 06/12/2026 22:41:31
+        الرصيد: 564.350 JOD
+        """)
+
+        XCTAssertEqual(message.kind, .deposit(location: "Yasameen Branch ATM Amman JO"))
+        XCTAssertEqual(message.direction, .moneyIn)
+        XCTAssertEqual(message.location, "Yasameen Branch ATM Amman JO")
+        XCTAssertNil(message.counterparty)
+        XCTAssertEqual(message.amount, decimal("500"))
+        XCTAssertEqual(message.account, "1600*1380")
+        XCTAssertEqual(message.balance, decimal("564.35"))
+        XCTAssertEqual(ammanComponents(message.date).hour, 22)
+    }
+
+    func testAtmCashWithdrawal() throws {
+        let message = try parse("""
+        سحب صراف Mecca Mall ATM Amman JO
+        المبلغ: 20.000 JOD
+        حساب: 1600*1380
+        تاريخ: 06/12/2026 10:00:00
+        الرصيد: 44.350 JOD
+        """)
+
+        XCTAssertEqual(message.kind, .withdrawal(location: "Mecca Mall ATM Amman JO"))
+        XCTAssertEqual(message.direction, .moneyOut)
+    }
+
+    func testOtherCurrencyIsKept() throws {
+        let message = try parse("حركة شراء AMAZON\nالمبلغ: 12.50 USD\nحساب: 9000*1111\nتاريخ: 06/12/2026 10:00:00")
+        XCTAssertEqual(message.currency, "USD")
+    }
 }

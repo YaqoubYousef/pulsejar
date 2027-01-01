@@ -89,7 +89,7 @@ struct MoneyText: View {
     let amount: Decimal
     var signed = false
     var showsCurrency = false
-    var currency = "JOD"
+    var currency = Money.defaultCurrency
     /// Point size of the dinars. Defaults to the body text size.
     var size: CGFloat = UIFont.preferredFont(forTextStyle: .body).pointSize
     var weight: Font.Weight = .regular
@@ -124,13 +124,17 @@ struct MoneyText: View {
         (whole + fraction + unit)
             .monospacedDigit()
             .lineLimit(1)
-            .accessibilityLabel(amount.spokenMoney(signed: signed))
+            .accessibilityLabel(amount.spokenMoney(signed: signed, currency: currency))
     }
 }
 
 extension Decimal {
     /// "minus 9 dinars 750 fils": how VoiceOver should read an amount.
-    func spokenMoney(signed: Bool = false) -> String {
+    func spokenMoney(signed: Bool = false, currency: String = Money.defaultCurrency) -> String {
+        guard currency == "JOD" else {
+            let sign = self < 0 ? "minus " : (signed && self > 0 ? "plus " : "")
+            return sign + abs(self).formatted(.number.precision(.fractionLength(0...3))) + " " + currency
+        }
         let minor = Money.minor(abs(self))
         let dinars = minor / 1000
         let fils = minor % 1000
