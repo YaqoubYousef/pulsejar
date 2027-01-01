@@ -44,7 +44,7 @@ struct RootView: View {
         TabView {
             NavigationStack { HomeView() }
                 .tabItem { Label("Home", systemImage: "house") }
-            NavigationStack { EntriesView() }
+            NavigationStack { TransactionsView() }
                 .tabItem { Label("Transactions", systemImage: "list.bullet") }
                 .badge(pendingCount)
             NavigationStack { PeopleView() }
