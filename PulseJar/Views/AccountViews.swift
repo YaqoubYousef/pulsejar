@@ -1,4 +1,5 @@
 import Charts
+import PulseJarCore
 import SwiftData
 import SwiftUI
 
@@ -45,6 +46,16 @@ struct AccountDetailView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     MoneyText(amount: Ledger.balance(of: account, in: entries), showsCurrency: true, currency: account.currency, size: 34, weight: .bold)
+                    if account.currency != Money.defaultCurrency {
+                        if let rate = account.jodRate {
+                            Text("≈ \(ExchangeRate.convert(Ledger.balance(of: account, in: entries), rate: rate).money()) · 1 \(account.currency) = \(Money.rateText(rate)) JOD")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Button("Set the value of 1 \(account.currency) in JOD") { editing = true }
+                                .font(.subheadline)
+                        }
+                    }
                     if accountEntries.count > 1 {
                         balanceChart
                             .padding(.top, 8)
@@ -253,6 +264,7 @@ struct AccountEditView: View {
     @State private var bankMask: String
     @State private var currency: String
     @State private var customCurrency: String
+    @State private var rateText: String
     @State private var openingText: String
     @State private var isArchived: Bool
     @State private var confirmingDelete = false
@@ -264,6 +276,7 @@ struct AccountEditView: View {
         _bankMask = State(initialValue: account?.bankMask ?? "")
         _currency = State(initialValue: account?.currency ?? Money.defaultCurrency)
         _customCurrency = State(initialValue: account.map { Money.commonCurrencies.contains($0.currency) ? "" : $0.currency } ?? "")
+        _rateText = State(initialValue: account?.jodRateMicros.map { Money.rateText(ExchangeRate.decimal($0)) } ?? "")
         _openingText = State(initialValue: Money.editableText(account?.openingBalance ?? 0))
         _isArchived = State(initialValue: account?.isArchived ?? false)
     }
@@ -296,10 +309,21 @@ struct AccountEditView: View {
                     }
                     .textInputAutocapitalization(.characters)
                     .autocorrectionDisabled()
+                if currency != Money.defaultCurrency {
+                    LabeledContent("1 \(currency) in JOD") {
+                        TextField("e.g. 0.709", text: $rateText)
+                            .keyboardType(.decimalPad)
+                            .multilineTextAlignment(.trailing)
+                            .monospacedDigit()
+                    }
+                }
             } footer: {
-                Text(account != nil && !(account?.entries ?? []).isEmpty
-                    ? "Changing it only relabels the amounts; it doesn't convert them."
-                    : "Amounts in this account are in this currency. The total on Home adds up each currency on its own.")
+                Text(currencyFooter)
+            }
+            .onChange(of: currency) { _, code in
+                // A rate belongs to one currency, so never carry it over to another.
+                let isSaved = code == account?.currency
+                rateText = isSaved ? account?.jodRateMicros.map { Money.rateText(ExchangeRate.decimal($0)) } ?? "" : ""
             }
             .cardRows()
             Section {
@@ -336,7 +360,7 @@ struct AccountEditView: View {
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save", action: save)
-                    .disabled(name.trimmed.isEmpty)
+                    .disabled(name.trimmed.isEmpty || !isRateValid)
             }
         }
         .confirmationDialog("Delete this account?", isPresented: $confirmingDelete, titleVisibility: .visible) {
@@ -351,6 +375,28 @@ struct AccountEditView: View {
         } message: {
             Text("Its transactions are deleted too. This can't be undone. Use \"Hide account\" to keep the history.")
         }
+    }
+
+    private var rateMicros: Int64? {
+        Money.parse(rateText).flatMap(ExchangeRate.micros)
+    }
+
+    /// The rate may be left empty, but not be unreadable.
+    private var isRateValid: Bool {
+        currency == Money.defaultCurrency || rateText.trimmed.isEmpty || rateMicros != nil
+    }
+
+    private var currencyFooter: String {
+        var parts: [String] = []
+        if let account, account.currency != currency, !(account.entries ?? []).isEmpty {
+            parts.append("Changing the currency only relabels the amounts; it doesn't convert them.")
+        }
+        if currency == Money.defaultCurrency {
+            parts.append("Amounts in this account are in JOD.")
+        } else {
+            parts.append("The JOD value is used for totals and reports. A new value applies from now on; past transactions keep theirs. Without it, this account is left out of JOD totals.")
+        }
+        return parts.joined(separator: " ")
     }
 
     private var currencyChoices: [String] {
@@ -374,7 +420,7 @@ struct AccountEditView: View {
         target.kind = kind
         let mask = bankMask.filter { !$0.isWhitespace }
         target.bankMask = mask.isEmpty ? nil : mask
-        target.currency = currency
+        Ledger.setCurrency(currency, rateMicros: rateMicros, for: target)
         target.openingBalance = Money.parse(openingText) ?? 0
         target.isArchived = isArchived
         try? context.save()

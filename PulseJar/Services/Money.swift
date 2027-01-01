@@ -47,6 +47,11 @@ enum Money {
         return Decimal(string: normalized, locale: posix)
     }
 
+    /// An exchange rate without trailing zeros, e.g. `0.709`.
+    static func rateText(_ rate: Decimal) -> String {
+        rate.formatted(.number.precision(.fractionLength(0...6)).grouping(.never).locale(posix))
+    }
+
     /// Plain editable text, e.g. `13.000`.
     static func editableText(_ value: Decimal) -> String {
         value.formatted(.number.precision(.fractionLength(3)).grouping(.never).locale(posix))

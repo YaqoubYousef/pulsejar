@@ -2,7 +2,7 @@
 
 A personal iPhone finance app. All data stays on the phone (SwiftData), with no server.
 
-- Accounts (bank, cash, e-wallet, savings, card) with balances checked against the bank's reported balance. Each account has its own currency (JOD by default); Home totals each currency separately
+- Accounts (bank, cash, e-wallet, savings, card) with balances checked against the bank's reported balance. Each account has its own currency (JOD by default) and, for other currencies, a value in JOD that you set. Totals are in JOD, and each transaction keeps the rate it was recorded with
 - Expense and income categories, with remembered merchant categories
 - Debts: lend, borrow and repayments per person
 - Bank SMS read through a Shortcuts automation. Purchases, salary and ATM withdrawals (into Cash) are recorded directly, CliQ transfers and cash deposits wait for review, reversals cancel the original payment, and internal transfers are merged into one entry

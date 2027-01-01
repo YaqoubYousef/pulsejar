@@ -10,6 +10,7 @@ struct BackupFile: Codable {
         var kind: String
         var bankMask: String?
         var currency: String
+        var jodRateMicros: Int64?
         var openingBalanceMinor: Int64
         var sortOrder: Int
         var isArchived: Bool
@@ -45,6 +46,8 @@ struct BackupFile: Codable {
         var counterparty: String?
         var bankBalanceMinor: Int64?
         var toBankBalanceMinor: Int64?
+        var jodRateMicros: Int64?
+        var toAmountMinor: Int64?
         var rawMessage: String?
         var linkedEntryID: UUID?
         var createdAt: Date
@@ -100,7 +103,7 @@ enum Backup {
         let file = BackupFile(
             exportedAt: .now,
             accounts: try context.fetch(FetchDescriptor<Account>()).map {
-                .init(id: $0.id, name: $0.name, kind: $0.kindRaw, bankMask: $0.bankMask, currency: $0.currency,
+                .init(id: $0.id, name: $0.name, kind: $0.kindRaw, bankMask: $0.bankMask, currency: $0.currency, jodRateMicros: $0.jodRateMicros,
                       openingBalanceMinor: $0.openingBalanceMinor, sortOrder: $0.sortOrder, isArchived: $0.isArchived, createdAt: $0.createdAt)
             },
             categories: try context.fetch(FetchDescriptor<EntryCategory>()).map {
@@ -112,7 +115,8 @@ enum Backup {
             entries: try context.fetch(FetchDescriptor<LedgerEntry>()).map {
                 .init(id: $0.id, kind: $0.kindRaw, status: $0.statusRaw, source: $0.sourceRaw, amountMinor: $0.amountMinor,
                       date: $0.date, note: $0.note, merchant: $0.merchant, counterparty: $0.counterparty,
-                      bankBalanceMinor: $0.bankBalanceMinor, toBankBalanceMinor: $0.toBankBalanceMinor, rawMessage: $0.rawMessage,
+                      bankBalanceMinor: $0.bankBalanceMinor, toBankBalanceMinor: $0.toBankBalanceMinor,
+                      jodRateMicros: $0.jodRateMicros, toAmountMinor: $0.toAmountMinor, rawMessage: $0.rawMessage,
                       linkedEntryID: $0.linkedEntryID, createdAt: $0.createdAt, accountID: $0.account?.id, toAccountID: $0.toAccount?.id,
                       categoryID: $0.category?.id, personID: $0.person?.id)
             },
@@ -152,6 +156,7 @@ enum Backup {
             account.id = record.id
             account.bankMask = record.bankMask
             account.currency = record.currency
+            account.jodRateMicros = record.jodRateMicros
             account.openingBalanceMinor = record.openingBalanceMinor
             account.isArchived = record.isArchived
             account.createdAt = record.createdAt
@@ -191,6 +196,8 @@ enum Backup {
             entry.counterparty = record.counterparty
             entry.bankBalanceMinor = record.bankBalanceMinor
             entry.toBankBalanceMinor = record.toBankBalanceMinor
+            entry.jodRateMicros = record.jodRateMicros
+            entry.toAmountMinor = record.toAmountMinor
             entry.rawMessage = record.rawMessage
             entry.linkedEntryID = record.linkedEntryID
             entry.createdAt = record.createdAt

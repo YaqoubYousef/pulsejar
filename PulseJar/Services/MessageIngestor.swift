@@ -77,7 +77,7 @@ enum MessageIngestor {
         let amountText = message.amount.money(message.currency)
 
         let entry: LedgerEntry
-        let status: IngestOutcome.Status
+        var status: IngestOutcome.Status
         var summary: String
 
         switch message.kind {
@@ -200,6 +200,13 @@ enum MessageIngestor {
             status = .needsReview
             summary = "Unrecognized message, \(amountText)"
         }
+
+        if message.currency != account.currency, entry.kind != .transfer || entry.toAccount?.kind == .cash, entry.status != .reversed {
+            entry.status = .needsReview
+            entry.note = "The message says \(amountText) — enter the amount in \(account.currency)"
+            status = .needsReview
+        }
+        entry.recordRate()
 
         context.insert(ProcessedMessage(fingerprint: fingerprint, rawText: message.rawText, entryID: entry.id))
         try? context.save()

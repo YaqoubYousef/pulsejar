@@ -1,4 +1,5 @@
 import Foundation
+import PulseJarCore
 import SwiftData
 import SwiftUI
 
@@ -6,6 +7,12 @@ struct BankBalanceMismatch {
     var bankBalance: Decimal
     var appBalance: Decimal
     var date: Date
+}
+
+/// A total in JOD, and how many entries it leaves out because their rate isn't known.
+struct ConvertedTotal {
+    var amount: Decimal = 0
+    var missingRates = 0
 }
 
 enum Ledger {
@@ -52,61 +59,95 @@ enum Ledger {
         return BankBalanceMismatch(bankBalance: snapshot.balance, appBalance: appBalance, date: snapshot.date)
     }
 
-    /// Positive: the person owes you. Negative: you owe them.
-    static func debtBalance(of person: Person, in entries: [LedgerEntry]) -> Decimal {
-        entries.reduce(Decimal(0)) { total, entry in
+    /// What is open with this person, one amount per currency, settled currencies left out.
+    /// Positive: the person owes you. Negative: you owe them. Currencies are never offset against each
+    /// other, since a debt in dollars is still a debt in dollars when the rate moves.
+    static func debtBalances(of person: Person, in entries: [LedgerEntry]) -> [CurrencyAmount] {
+        let items = entries.compactMap { entry -> CurrencyAmount? in
             guard entry.person == person, entry.status != .reversed else {
-                return total
+                return nil
             }
             switch entry.kind {
-            case .debtGiven: return total + entry.amount
-            case .debtReceived: return total - entry.amount
-            default: return total
+            case .debtGiven: return CurrencyAmount(currency: entry.currency, amount: entry.amount)
+            case .debtReceived: return CurrencyAmount(currency: entry.currency, amount: -entry.amount)
+            default: return nil
             }
         }
+        return Money.totals(items).filter { $0.amount != 0 }
     }
 
-    static func debtDescription(_ balance: Decimal, name: String) -> String {
-        if balance > 0 {
-            return "\(name) owes you \(balance.money())"
+    static func debtDescription(_ balance: CurrencyAmount, name: String) -> String {
+        if balance.amount > 0 {
+            return "\(name) owes you \(balance.amount.money(balance.currency))"
         }
-        if balance < 0 {
-            return "You owe \(name) \((-balance).money())"
-        }
-        return "Settled"
+        return "You owe \(name) \((-balance.amount).money(balance.currency))"
     }
 
     /// When the current open debt with this person started: the first entry after the balance was last zero.
+    /// With debts open in several currencies, the oldest one.
     static func debtOpenedAt(for person: Person, in entries: [LedgerEntry]) -> Date? {
-        var running: Decimal = 0
-        var openedAt: Date?
+        var running: [String: Decimal] = [:]
+        var openedAt: [String: Date] = [:]
         let personal = entries
             .filter { $0.person == person && $0.status != .reversed && ($0.kind == .debtGiven || $0.kind == .debtReceived) }
             .sorted { $0.date < $1.date }
         for entry in personal {
-            if running == 0 {
-                openedAt = entry.date
+            let currency = entry.currency
+            let before = running[currency] ?? 0
+            if before == 0 {
+                openedAt[currency] = entry.date
             }
-            running += entry.kind == .debtGiven ? entry.amount : -entry.amount
-            if running == 0 {
-                openedAt = nil
+            let after = before + (entry.kind == .debtGiven ? entry.amount : -entry.amount)
+            running[currency] = after
+            if after == 0 {
+                openedAt[currency] = nil
             }
         }
-        return openedAt
+        return openedAt.values.min()
     }
 
-    /// Records a repayment that brings this person's balance to zero.
+    /// Records a repayment that settles one currency of this person's balance.
     @MainActor
-    static func settleUp(_ person: Person, balance: Decimal, account: Account, context: ModelContext) {
-        guard balance != 0 else {
+    static func settleUp(_ person: Person, balance: CurrencyAmount, account: Account, context: ModelContext) {
+        guard balance.amount != 0, account.currency == balance.currency else {
             return
         }
-        let entry = LedgerEntry(kind: balance > 0 ? .debtReceived : .debtGiven, amount: abs(balance), date: .now)
+        let entry = LedgerEntry(kind: balance.amount > 0 ? .debtReceived : .debtGiven, amount: abs(balance.amount), date: .now)
         context.insert(entry)
         entry.account = account
         entry.person = person
         entry.note = "Settled up"
+        entry.recordRate()
         try? context.save()
+    }
+
+    /// Adds entries up in JOD, each at the rate it was recorded with.
+    static func jodTotal(of entries: [LedgerEntry]) -> ConvertedTotal {
+        entries.reduce(into: ConvertedTotal()) { total, entry in
+            if let amount = entry.jodAmount {
+                total.amount += amount
+            } else {
+                total.missingRates += 1
+            }
+        }
+    }
+
+    /// Changes an account's currency or rate, keeping the value its past entries were recorded with.
+    static func setCurrency(_ currency: String, rateMicros: Int64?, for account: Account) {
+        let newRate = currency == Money.defaultCurrency ? nil : rateMicros
+        let own = (account.entries ?? []) + (account.incomingTransfers ?? []).filter { $0.account == nil }
+        if account.currency != currency {
+            // The amounts are relabelled, so the old rates no longer mean anything.
+            for entry in own {
+                entry.jodRateMicros = newRate
+            }
+        } else if let rate = account.jodRateMicros ?? newRate {
+            for entry in own where entry.jodRateMicros == nil {
+                entry.jodRateMicros = rate
+            }
+        }
+        account.currency = currency
+        account.jodRateMicros = newRate
     }
 
     /// Corrects `account`'s balance by `difference`, without counting it as spending or income.
@@ -119,6 +160,7 @@ enum Ledger {
         context.insert(adjustment)
         adjustment.account = account
         adjustment.note = note
+        adjustment.recordRate()
         try? context.save()
     }
 
@@ -160,7 +202,7 @@ enum Ledger {
 
         let pending = EntryStatus.needsReview.rawValue
         let waiting = (try? context.fetch(FetchDescriptor<LedgerEntry>(predicate: #Predicate { $0.statusRaw == pending }))) ?? []
-        for entry in waiting where entry.kind == .expense && entry.merchant?.uppercased() == key {
+        for entry in waiting where entry.kind == .expense && entry.merchant?.uppercased() == key && !entry.needsAmountInAccountCurrency {
             entry.category = category
             entry.status = .confirmed
         }
@@ -186,7 +228,7 @@ extension LedgerEntry {
             }
         }
         if kind == .transfer, toAccount == account {
-            change += amount
+            change += toAmount ?? amount
         }
         return change
     }
@@ -194,6 +236,38 @@ extension LedgerEntry {
     /// Currency of the account the money moved in.
     var currency: String {
         (account ?? toAccount)?.currency ?? Money.defaultCurrency
+    }
+
+    /// What one unit of the entry's currency is worth in JOD: the recorded rate, else the account's.
+    var jodRate: Decimal? {
+        if currency == Money.defaultCurrency {
+            return 1
+        }
+        return jodRateMicros.map(ExchangeRate.decimal) ?? (account ?? toAccount)?.jodRate
+    }
+
+    /// The amount in JOD. Nil when the rate isn't known.
+    var jodAmount: Decimal? {
+        jodRate.map { currency == Money.defaultCurrency ? amount : ExchangeRate.convert(amount, rate: $0) }
+    }
+
+    /// `signedAmount` in JOD. Nil when the rate isn't known.
+    var jodSignedAmount: Decimal? {
+        jodAmount.map { signedAmount < 0 ? -abs($0) : abs($0) }
+    }
+
+    /// Remembers the account's current rate. Call after the account is set.
+    func recordRate() {
+        jodRateMicros = currency == Money.defaultCurrency ? nil : (account ?? toAccount)?.jodRateMicros
+    }
+
+    /// True while a bank message in another currency waits for the amount that really left the account,
+    /// e.g. a dollar purchase on a dinar card. Only the full editor can answer that.
+    var needsAmountInAccountCurrency: Bool {
+        guard status == .needsReview, let rawMessage, let message = BankMessageParser.parse(rawMessage) else {
+            return false
+        }
+        return message.currency != currency
     }
 
     /// Signed amount without an account in mind. Transfers stay positive.

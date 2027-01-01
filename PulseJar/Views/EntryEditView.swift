@@ -1,3 +1,4 @@
+import PulseJarCore
 import SwiftData
 import SwiftUI
 
@@ -45,6 +46,8 @@ struct EntryEditView: View {
     @State private var flow: Flow
     @State private var purpose: Purpose
     @State private var amountText: String
+    /// The other account's side of a transfer between two currencies.
+    @State private var otherAmountText: String
     @State private var date: Date
     @State private var primaryAccount: Account?
     @State private var otherAccount: Account?
@@ -99,6 +102,7 @@ struct EntryEditView: View {
         _flow = State(initialValue: flow)
         _purpose = State(initialValue: purpose)
         _amountText = State(initialValue: entry.map { Money.editableText(abs($0.amount)) } ?? "")
+        _otherAmountText = State(initialValue: entry?.toAmount.map(Money.editableText) ?? "")
         _date = State(initialValue: entry?.date ?? .now)
         _primaryAccount = State(initialValue: primary)
         _otherAccount = State(initialValue: other)
@@ -117,7 +121,25 @@ struct EntryEditView: View {
     private var isAdjustment: Bool { mode.entry?.kind == .adjustment }
     private var isAdding: Bool { mode.entry == nil }
     private var activeAccounts: [Account] { accounts.filter { !$0.isArchived || $0 == primaryAccount || $0 == otherAccount } }
-    private var cashAccount: Account? { accounts.first { $0.kind == .cash && !$0.isArchived && $0 != primaryAccount } }
+    private var cashAccount: Account? { accounts.first { $0.kind == .cash && !$0.isArchived && $0 != primaryAccount && $0.currency == currency } }
+
+    /// The other account, when money moves into a different currency.
+    private var exchangeAccount: Account? {
+        guard purpose == .transfer, !isAdjustment, let otherAccount, otherAccount.currency != currency else {
+            return nil
+        }
+        return otherAccount
+    }
+
+    /// The other side's amount at the accounts' rates, when both are known.
+    private var suggestedOtherAmount: Decimal? {
+        guard let other = exchangeAccount, let amount = parsedAmount,
+              let from = primaryAccount?.jodRate, let to = other.jodRate
+        else {
+            return nil
+        }
+        return ExchangeRate.convert(amount, from: from, to: to)
+    }
     private var merchant: String? { mode.entry?.merchant }
 
     private var visibleCategories: [EntryCategory] {
@@ -203,6 +225,14 @@ struct EntryEditView: View {
                             Text("Choose…").tag(Account?.none)
                             ForEach(activeAccounts.filter { $0 != primaryAccount }) { account in
                                 Text(account.name).tag(Optional(account))
+                            }
+                        }
+                        if let other = exchangeAccount {
+                            LabeledContent(flow == .moneyOut ? "Received in \(other.currency)" : "Sent in \(other.currency)") {
+                                TextField(suggestedOtherAmount.map(Money.editableText) ?? "0.000", text: $otherAmountText)
+                                    .keyboardType(.decimalPad)
+                                    .multilineTextAlignment(.trailing)
+                                    .monospacedDigit()
                             }
                         }
                     }
@@ -337,6 +367,12 @@ struct EntryEditView: View {
                 otherAccount = cashAccount
             }
         }
+        .onChange(of: otherAccount) { old, new in
+            // An amount typed in one currency means nothing in another.
+            if old != nil, old?.currency != new?.currency {
+                otherAmountText = ""
+            }
+        }
         .onChange(of: flow) { _, _ in
             if let category, !visibleCategories.contains(category) {
                 self.category = nil
@@ -405,8 +441,22 @@ struct EntryEditView: View {
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity)
+
+            if currency != Money.defaultCurrency, let parsedAmount, let rate = displayRate {
+                Text("≈ \(ExchangeRate.convert(parsedAmount, rate: rate).money())")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    /// The rate this entry was recorded with, or the account's current one for a new entry.
+    private var displayRate: Decimal? {
+        if let entry = mode.entry, entry.currency == currency {
+            return entry.jodRate
+        }
+        return primaryAccount?.jodRate
     }
 
     private var purposeChips: some View {
@@ -470,9 +520,13 @@ struct EntryEditView: View {
             errorMessage = "Choose the other account of the transfer."
             return
         }
-        if purpose == .transfer, !isAdjustment, let other = otherAccount, other.currency != primary.currency {
-            errorMessage = "\(primary.name) is in \(primary.currency) and \(other.name) is in \(other.currency). Transfers between currencies aren't supported yet — record an expense in one account and income in the other."
-            return
+        var otherAmount: Decimal?
+        if let other = exchangeAccount {
+            otherAmount = otherAmountText.trimmed.isEmpty ? suggestedOtherAmount : Money.parse(otherAmountText)
+            guard let typed = otherAmount, typed > 0 else {
+                errorMessage = "Enter the amount \(flow == .moneyOut ? "\(other.name) received" : "sent from \(other.name)") in \(other.currency)."
+                return
+            }
         }
         if purpose == .debt, !isAdjustment, person == nil, newPersonName.trimmed.isEmpty {
             errorMessage = "Choose the person or type a name."
@@ -487,6 +541,7 @@ struct EntryEditView: View {
             context.insert(entry)
         }
 
+        let previousCurrency = mode.entry?.currency
         var reportedBalances: [PersistentIdentifier: Decimal] = [:]
         if let account = entry.account, let balance = entry.bankBalance {
             reportedBalances[account.persistentModelID] = balance
@@ -501,6 +556,9 @@ struct EntryEditView: View {
         if isAdjustment {
             entry.amount = flow == .moneyOut ? -amount : amount
             entry.account = primary
+            if entry.jodRateMicros == nil || entry.currency != previousCurrency {
+                entry.recordRate()
+            }
             finish()
             return
         }
@@ -508,6 +566,7 @@ struct EntryEditView: View {
         entry.amount = amount
         entry.account = primary
         entry.toAccount = nil
+        entry.toAmount = nil
         entry.category = nil
         entry.person = nil
 
@@ -527,10 +586,20 @@ struct EntryEditView: View {
         case (.transfer, .moneyOut):
             entry.kind = .transfer
             entry.toAccount = otherAccount
+            entry.toAmount = otherAmount
         case (.transfer, .moneyIn):
             entry.kind = .transfer
             entry.account = otherAccount
             entry.toAccount = primary
+            if let otherAmount {
+                // `amount` is always what left `account`, here the other side.
+                entry.amount = otherAmount
+                entry.toAmount = amount
+            }
+        }
+
+        if entry.jodRateMicros == nil || entry.currency != previousCurrency {
+            entry.recordRate()
         }
 
         entry.bankBalance = entry.account.flatMap { reportedBalances[$0.persistentModelID] }
