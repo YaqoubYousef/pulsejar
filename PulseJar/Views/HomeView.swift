@@ -2,13 +2,6 @@ import PulseJarCore
 import SwiftData
 import SwiftUI
 
-struct CategoryTotal: Identifiable {
-    let name: String
-    let icon: String
-    let total: Decimal
-    var id: String { name }
-}
-
 struct HomeView: View {
     @Query(sort: [SortDescriptor(\Account.sortOrder), SortDescriptor(\Account.createdAt)]) private var accounts: [Account]
     @Query private var entries: [LedgerEntry]
@@ -73,16 +66,7 @@ struct HomeView: View {
     }
 
     private var topCategories: [CategoryTotal] {
-        let expenses = monthEntries.filter { $0.kind == .expense && $0.jodAmount != nil }
-        let groups = Dictionary(grouping: expenses) { $0.category?.name ?? "Not categorized" }
-        let totals = groups.map { name, items in
-            CategoryTotal(
-                name: name,
-                icon: items.first?.category?.icon ?? "questionmark.circle",
-                total: Ledger.jodTotal(of: items).amount
-            )
-        }
-        return Array(totals.sorted { $0.total > $1.total }.prefix(6))
+        Array(CategoryTotal.all(of: .expense, in: monthEntries).prefix(6))
     }
 
     var body: some View {
@@ -299,8 +283,16 @@ struct HomeView: View {
         let largest = categories.first?.total ?? 0
 
         VStack(alignment: .leading, spacing: 8) {
-            Text("Where it went")
-                .font(.headline)
+            HStack {
+                Text("Where it went")
+                    .font(.headline)
+                Spacer()
+                NavigationLink("See all") {
+                    SpendingView()
+                }
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Theme.accent)
+            }
             if categories.isEmpty {
                 Text("Spending this month will show up here by category.")
                     .font(.subheadline)
@@ -311,7 +303,15 @@ struct HomeView: View {
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(categories.enumerated()), id: \.element.id) { index, item in
-                        categoryRow(item, share: largest > 0 ? NSDecimalNumber(decimal: item.total / largest).doubleValue : 0)
+                        NavigationLink {
+                            CategorySpendingView(category: item.category, kind: .expense, period: Period(.month, containing: .now, calendar: .current))
+                        } label: {
+                            CategoryTotalRow(item: item, largest: largest)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                         if index < categories.count - 1 {
                             Divider().padding(.leading, 58)
                         }
@@ -320,30 +320,5 @@ struct HomeView: View {
                 .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
         }
-    }
-
-    private func categoryRow(_ item: CategoryTotal, share: Double) -> some View {
-        HStack(spacing: 12) {
-            IconBadge(systemName: item.icon, size: 32)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(item.name)
-                        .lineLimit(1)
-                    Spacer()
-                    MoneyText(amount: item.total)
-                }
-                GeometryReader { proxy in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Theme.accentSoft)
-                        Capsule().fill(Theme.accent).frame(width: proxy.size.width * share)
-                    }
-                }
-                .frame(height: 5)
-                .accessibilityHidden(true)
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .accessibilityElement(children: .combine)
     }
 }
