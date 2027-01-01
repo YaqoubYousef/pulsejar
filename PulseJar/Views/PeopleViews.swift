@@ -10,25 +10,27 @@ struct PeopleView: View {
     @State private var newName = ""
     @State private var settling: SettleRequest?
 
-    private var balances: [PersistentIdentifier: Decimal] {
-        Dictionary(uniqueKeysWithValues: people.map { ($0.persistentModelID, Ledger.debtBalance(of: $0, in: entries)) })
+    private var balances: [PersistentIdentifier: [CurrencyAmount]] {
+        Dictionary(uniqueKeysWithValues: people.map { ($0.persistentModelID, Ledger.debtBalances(of: $0, in: entries)) })
     }
 
     var body: some View {
         let balances = balances
-        let owedToYou = balances.values.filter { $0 > 0 }.reduce(Decimal(0), +)
-        let youOwe = balances.values.filter { $0 < 0 }.reduce(Decimal(0), +)
+        let all = balances.values.flatMap { $0 }
+        let owedToYou = Money.totals(all.filter { $0.amount > 0 })
+        let youOwe = Money.totals(all.filter { $0.amount < 0 }.map { CurrencyAmount(currency: $0.currency, amount: -$0.amount) })
+        let largest = balances.mapValues { $0.map { abs($0.amount) }.max() ?? 0 }
         let open = people
-            .filter { (balances[$0.persistentModelID] ?? 0) != 0 }
-            .sorted { abs(balances[$0.persistentModelID] ?? 0) > abs(balances[$1.persistentModelID] ?? 0) }
-        let settled = people.filter { (balances[$0.persistentModelID] ?? 0) == 0 }
+            .filter { (largest[$0.persistentModelID] ?? 0) != 0 }
+            .sorted { (largest[$0.persistentModelID] ?? 0) > (largest[$1.persistentModelID] ?? 0) }
+        let settled = people.filter { (largest[$0.persistentModelID] ?? 0) == 0 }
 
         List {
             if !people.isEmpty {
                 Section {
                     HStack(spacing: 10) {
-                        totalTile("They owe you", amount: owedToYou, color: Theme.positive)
-                        totalTile("You owe", amount: -youOwe, color: Theme.accent)
+                        totalTile("They owe you", amounts: owedToYou, color: Theme.positive)
+                        totalTile("You owe", amounts: youOwe, color: Theme.accent)
                     }
                     .listRowInsets(EdgeInsets())
                 }
@@ -38,19 +40,21 @@ struct PeopleView: View {
             if !open.isEmpty {
                 Section("Open") {
                     ForEach(open) { person in
-                        let balance = balances[person.persistentModelID] ?? 0
+                        let open = balances[person.persistentModelID] ?? []
                         NavigationLink {
                             PersonDetailView(person: person)
                         } label: {
-                            PersonRow(person: person, balance: balance, openedAt: Ledger.debtOpenedAt(for: person, in: entries))
+                            PersonRow(person: person, balances: open, openedAt: Ledger.debtOpenedAt(for: person, in: entries))
                         }
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            Button {
-                                settling = SettleRequest(person: person, balance: balance)
-                            } label: {
-                                Label("Settle up", systemImage: "checkmark.circle")
+                            ForEach(open) { balance in
+                                Button {
+                                    settling = SettleRequest(person: person, balance: balance)
+                                } label: {
+                                    Label(open.count > 1 ? "Settle \(balance.currency)" : "Settle up", systemImage: "checkmark.circle")
+                                }
+                                .tint(Theme.positive)
                             }
-                            .tint(Theme.positive)
                         }
                     }
                 }
@@ -63,7 +67,7 @@ struct PeopleView: View {
                         NavigationLink {
                             PersonDetailView(person: person)
                         } label: {
-                            PersonRow(person: person, balance: 0, openedAt: nil)
+                            PersonRow(person: person, balances: [], openedAt: nil)
                         }
                     }
                 }
@@ -103,13 +107,25 @@ struct PeopleView: View {
         }
     }
 
-    private func totalTile(_ title: String, amount: Decimal, color: Color) -> some View {
+    private func totalTile(_ title: String, amounts: [CurrencyAmount], color: Color) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            MoneyText(amount: amount, size: 20, weight: .bold)
-                .foregroundStyle(amount == 0 ? Color.secondary : color)
+            if amounts.isEmpty {
+                MoneyText(amount: 0, size: 20, weight: .bold)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(amounts) { item in
+                MoneyText(
+                    amount: item.amount,
+                    showsCurrency: item.currency != Money.defaultCurrency,
+                    currency: item.currency,
+                    size: 20,
+                    weight: .bold
+                )
+                .foregroundStyle(color)
+            }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -120,7 +136,8 @@ struct PeopleView: View {
 
 struct PersonRow: View {
     let person: Person
-    let balance: Decimal
+    /// Open amounts, one per currency. Empty when settled.
+    let balances: [CurrencyAmount]
     let openedAt: Date?
 
     private var initials: String {
@@ -130,8 +147,10 @@ struct PersonRow: View {
     }
 
     private var caption: String {
-        let direction = balance > 0 ? "Owes you" : balance < 0 ? "You owe" : "Settled"
-        guard balance != 0, let openedAt else {
+        let owesYou = balances.contains { $0.amount > 0 }
+        let youOwe = balances.contains { $0.amount < 0 }
+        let direction = owesYou && youOwe ? "You owe each other" : owesYou ? "Owes you" : youOwe ? "You owe" : "Settled"
+        guard !balances.isEmpty, let openedAt else {
             return direction
         }
         return "\(direction) · since \(openedAt.formatted(.dateTime.day().month(.abbreviated)))"
@@ -141,9 +160,9 @@ struct PersonRow: View {
         HStack(spacing: 12) {
             Text(initials)
                 .font(.caption.weight(.bold))
-                .foregroundStyle(balance == 0 ? Color.secondary : Brand.night)
+                .foregroundStyle(balances.isEmpty ? Color.secondary : Brand.night)
                 .frame(width: 36, height: 36)
-                .background(balance == 0 ? Theme.neutralSoft : (balance > 0 ? Brand.sand : Brand.blend), in: Circle())
+                .background(balances.isEmpty ? Theme.neutralSoft : (balances[0].amount > 0 ? Brand.sand : Brand.blend), in: Circle())
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(person.name)
@@ -153,9 +172,11 @@ struct PersonRow: View {
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
-            if balance != 0 {
-                MoneyText(amount: abs(balance))
-                    .foregroundStyle(Ledger.debtColor(balance))
+            VStack(alignment: .trailing, spacing: 2) {
+                ForEach(balances) { balance in
+                    MoneyText(amount: abs(balance.amount), showsCurrency: balance.currency != Money.defaultCurrency, currency: balance.currency)
+                        .foregroundStyle(Ledger.debtColor(balance.amount))
+                }
             }
         }
         .accessibilityElement(children: .combine)
@@ -165,20 +186,20 @@ struct PersonRow: View {
 /// Who to settle with, and how much is open.
 struct SettleRequest: Identifiable {
     let person: Person
-    let balance: Decimal
-    var id: PersistentIdentifier { person.persistentModelID }
+    let balance: CurrencyAmount
+    var id: String { "\(person.id)-\(balance.currency)" }
 }
 
 extension View {
     /// Asks which account the repayment went through, then records it.
     func settleUpDialog(_ request: Binding<SettleRequest?>, accounts: [Account], context: ModelContext) -> some View {
         confirmationDialog(
-            request.wrappedValue.map { $0.balance > 0 ? "Where did \($0.person.name) pay you?" : "How did you pay \($0.person.name)?" } ?? "",
+            request.wrappedValue.map { $0.balance.amount > 0 ? "Where did \($0.person.name) pay you?" : "How did you pay \($0.person.name)?" } ?? "",
             isPresented: Binding(get: { request.wrappedValue != nil }, set: { if !$0 { request.wrappedValue = nil } }),
             titleVisibility: .visible,
             presenting: request.wrappedValue
         ) { item in
-            ForEach(accounts.filter { !$0.isArchived }) { account in
+            ForEach(accounts.filter { !$0.isArchived && $0.currency == item.balance.currency }) { account in
                 Button(account.name) {
                     Ledger.settleUp(item.person, balance: item.balance, account: account, context: context)
                     Haptics.success()
@@ -186,7 +207,11 @@ extension View {
                 }
             }
         } message: { item in
-            Text("Records \(abs(item.balance).money()) \(item.balance > 0 ? "received" : "paid"), so the balance is settled.")
+            if accounts.contains(where: { !$0.isArchived && $0.currency == item.balance.currency }) {
+                Text("Records \(abs(item.balance.amount).money(item.balance.currency)) \(item.balance.amount > 0 ? "received" : "paid"), so the balance is settled.")
+            } else {
+                Text("You have no account in \(item.balance.currency). Add one on Home first.")
+            }
         }
     }
 }
@@ -204,18 +229,23 @@ struct PersonDetailView: View {
     private var personEntries: [LedgerEntry] { entries.filter { $0.person == person } }
 
     var body: some View {
-        let balance = Ledger.debtBalance(of: person, in: personEntries)
+        let balances = Ledger.debtBalances(of: person, in: personEntries)
 
         List {
             Section {
-                Text(Ledger.debtDescription(balance, name: person.name))
-                    .font(.title3.bold())
-                    .foregroundStyle(Ledger.debtColor(balance))
-                if balance != 0 {
+                if balances.isEmpty {
+                    Text("Settled")
+                        .font(.title3.bold())
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(balances) { balance in
+                    Text(Ledger.debtDescription(balance, name: person.name))
+                        .font(.title3.bold())
+                        .foregroundStyle(Ledger.debtColor(balance.amount))
                     Button {
                         settling = SettleRequest(person: person, balance: balance)
                     } label: {
-                        Label("Settle up", systemImage: "checkmark.circle")
+                        Label(balances.count > 1 ? "Settle \(balance.currency)" : "Settle up", systemImage: "checkmark.circle")
                     }
                 }
             }

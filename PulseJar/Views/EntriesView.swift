@@ -6,11 +6,11 @@ private struct DayGroup: Identifiable {
     let entries: [LedgerEntry]
     var id: Date { day }
 
-    /// What the day did to your money: spending and income, ignoring transfers and reversed entries.
+    /// What the day did to your money in JOD: spending and income, ignoring transfers and reversed entries.
     var net: Decimal {
         entries
             .filter { $0.status != .reversed && $0.kind != .transfer && $0.kind != .adjustment }
-            .reduce(Decimal(0)) { $0 + $1.signedAmount }
+            .reduce(Decimal(0)) { $0 + ($1.jodSignedAmount ?? 0) }
     }
 
     var title: String {
@@ -230,7 +230,7 @@ struct CategoryPickerSheet: View {
                     selection: entry.category
                 ) { category in
                     entry.category = category
-                    if entry.status == .needsReview {
+                    if entry.status == .needsReview, !entry.needsAmountInAccountCurrency {
                         entry.status = .confirmed
                     }
                     if entry.kind == .expense, let merchant = entry.merchant {

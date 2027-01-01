@@ -18,8 +18,9 @@ struct ReviewView: View {
         pending.first { !skipped.contains($0.id) } ?? pending.first
     }
 
-    private var cashAccount: Account? {
-        accounts.first { $0.kind == .cash && !$0.isArchived }
+    /// Cash in the same currency as the entry, so nothing has to be converted.
+    private func cashAccount(for entry: LedgerEntry) -> Account? {
+        accounts.first { $0.kind == .cash && !$0.isArchived && $0 != entry.account && $0.currency == entry.currency }
     }
 
     var body: some View {
@@ -153,7 +154,9 @@ struct ReviewView: View {
         let person = ReviewResolver.matchingPerson(for: counterparty, in: people)
         let name = person?.name ?? counterparty.capitalized
         let first = name.split(separator: " ").first.map(String.init) ?? name
-        let balance = person.map { Ledger.debtBalance(of: $0, in: entries) } ?? 0
+        let balance = person
+            .flatMap { Ledger.debtBalances(of: $0, in: entries).first { $0.currency == entry.currency } }?
+            .amount ?? 0
         // Incoming money most likely settles a debt they have with you, and outgoing money one you have with them.
         let settles = incoming ? balance > 0 : balance < 0
 
@@ -165,13 +168,13 @@ struct ReviewView: View {
                     icon: "person.fill",
                     tint: Theme.accent,
                     title: debtTitle(first: first, incoming: incoming, settles: settles),
-                    subtitle: settles ? "\(incoming ? "They owe you" : "You owe them") \(abs(balance).money())" : "Recorded under People",
+                    subtitle: settles ? "\(incoming ? "They owe you" : "You owe them") \(abs(balance).money(entry.currency))" : "Recorded under People",
                     suggested: settles
                 )
             }
             .buttonStyle(.plain)
 
-            if let cash = cashAccount, cash != entry.account {
+            if let cash = cashAccount(for: entry) {
                 Button {
                     resolve(entry, incoming ? .cashSwapIn(cash: cash) : .cashSwapOut(cash: cash))
                 } label: {
@@ -209,7 +212,7 @@ struct ReviewView: View {
     @ViewBuilder
     private func depositAnswers(_ entry: LedgerEntry) -> some View {
         VStack(spacing: 10) {
-            if let cash = cashAccount, cash != entry.account {
+            if let cash = cashAccount(for: entry) {
                 Button {
                     resolve(entry, .cashSwapIn(cash: cash))
                 } label: {

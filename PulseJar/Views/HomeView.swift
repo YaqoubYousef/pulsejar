@@ -1,3 +1,4 @@
+import PulseJarCore
 import SwiftData
 import SwiftUI
 
@@ -17,11 +18,31 @@ struct HomeView: View {
     private var visibleAccounts: [Account] { accounts.filter { !$0.isArchived } }
     private var pending: [LedgerEntry] { entries.filter { $0.status == .needsReview } }
 
-    /// Balance per currency, the default currency first. Currencies are never added together.
-    private var totals: [CurrencyAmount] {
-        let items = visibleAccounts.map { CurrencyAmount(currency: $0.currency, amount: Ledger.balance(of: $0, in: entries)) }
-        let sums = Money.totals(items)
-        return sums.isEmpty ? [CurrencyAmount(currency: Money.defaultCurrency, amount: 0)] : sums
+    private struct Totals {
+        /// Everything with a known rate, in JOD.
+        var jod: Decimal = 0
+        /// What is held in other currencies, before converting.
+        var foreign: [CurrencyAmount] = []
+        /// Currencies left out of `jod` because an account has no rate yet.
+        var missingRates: Set<String> = []
+    }
+
+    private var totals: Totals {
+        var totals = Totals()
+        var foreign: [CurrencyAmount] = []
+        for account in visibleAccounts {
+            let balance = Ledger.balance(of: account, in: entries)
+            if account.currency != Money.defaultCurrency {
+                foreign.append(CurrencyAmount(currency: account.currency, amount: balance))
+            }
+            if let rate = account.jodRate {
+                totals.jod += account.currency == Money.defaultCurrency ? balance : ExchangeRate.convert(balance, rate: rate)
+            } else {
+                totals.missingRates.insert(account.currency)
+            }
+        }
+        totals.foreign = Money.totals(foreign)
+        return totals
     }
 
     private var month: DateInterval? {
@@ -32,16 +53,15 @@ struct HomeView: View {
         guard let month else {
             return []
         }
-        // In and out this month are counted in the default currency only.
-        return entries.filter { month.contains($0.date) && $0.status != .reversed && $0.currency == Money.defaultCurrency }
+        return entries.filter { month.contains($0.date) && $0.status != .reversed }
     }
 
     private var monthIncome: Decimal {
-        monthEntries.filter { $0.kind == .income }.reduce(Decimal(0)) { $0 + $1.amount }
+        Ledger.jodTotal(of: monthEntries.filter { $0.kind == .income }).amount
     }
 
     private var monthExpenses: Decimal {
-        monthEntries.filter { $0.kind == .expense }.reduce(Decimal(0)) { $0 + $1.amount }
+        Ledger.jodTotal(of: monthEntries.filter { $0.kind == .expense }).amount
     }
 
     private var daysLeft: Int {
@@ -53,13 +73,13 @@ struct HomeView: View {
     }
 
     private var topCategories: [CategoryTotal] {
-        let expenses = monthEntries.filter { $0.kind == .expense }
+        let expenses = monthEntries.filter { $0.kind == .expense && $0.jodAmount != nil }
         let groups = Dictionary(grouping: expenses) { $0.category?.name ?? "Not categorized" }
         let totals = groups.map { name, items in
             CategoryTotal(
                 name: name,
                 icon: items.first?.category?.icon ?? "questionmark.circle",
-                total: items.reduce(Decimal(0)) { $0 + $1.amount }
+                total: Ledger.jodTotal(of: items).amount
             )
         }
         return Array(totals.sorted { $0.total > $1.total }.prefix(6))
@@ -110,15 +130,20 @@ struct HomeView: View {
 
         return VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Total balance")
+                let balances = totals
+                Text(balances.foreign.isEmpty ? "Total balance" : "Total balance in JOD")
                     .font(.subheadline)
                     .foregroundStyle(Brand.cream.opacity(0.7))
-                let balances = totals
-                MoneyText(amount: balances[0].amount, showsCurrency: true, currency: balances[0].currency, size: 36, weight: .bold)
+                MoneyText(amount: balances.jod, showsCurrency: true, size: 36, weight: .bold)
                     .foregroundStyle(Brand.cream)
-                ForEach(balances.dropFirst()) { item in
-                    MoneyText(amount: item.amount, showsCurrency: true, currency: item.currency, size: 20, weight: .semibold)
-                        .foregroundStyle(Brand.cream.opacity(0.85))
+                ForEach(balances.foreign) { item in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        MoneyText(amount: item.amount, showsCurrency: true, currency: item.currency, size: 17, weight: .semibold)
+                            .foregroundStyle(Brand.cream.opacity(0.85))
+                        Text(balances.missingRates.contains(item.currency) ? "not in the total: set its JOD value" : "included")
+                            .font(.caption2)
+                            .foregroundStyle(Brand.cream.opacity(0.65))
+                    }
                 }
             }
 

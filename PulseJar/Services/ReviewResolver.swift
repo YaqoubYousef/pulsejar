@@ -46,7 +46,7 @@ enum ReviewResolver {
     }
 
     static func question(for entry: LedgerEntry) -> Question {
-        guard entry.account != nil, entry.linkedEntryID == nil else {
+        guard entry.account != nil, entry.linkedEntryID == nil, !entry.needsAmountInAccountCurrency else {
             return .other
         }
         if let merchant = entry.merchant, entry.kind == .expense {
@@ -123,6 +123,7 @@ enum ReviewResolver {
             }
         }
 
+        entry.recordRate()
         entry.status = .confirmed
         try? context.save()
         MessageIngestor.refreshBadge(context)

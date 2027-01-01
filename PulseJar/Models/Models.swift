@@ -1,4 +1,5 @@
 import Foundation
+import PulseJarCore
 import SwiftData
 
 // Amounts are stored as Int64 thousandths (fils for JOD) so they are always exact.
@@ -67,6 +68,8 @@ final class Account {
     /// Masked number as it appears in bank messages, e.g. `1600*1380`.
     var bankMask: String?
     var currency: String = "JOD"
+    /// What one unit of `currency` is worth in JOD, in millionths. Nil until the user sets it.
+    var jodRateMicros: Int64?
     var openingBalanceMinor: Int64 = 0
     var sortOrder: Int = 0
     var isArchived: Bool = false
@@ -87,6 +90,11 @@ final class Account {
     var kind: AccountKind {
         get { AccountKind(rawValue: kindRaw) ?? .bank }
         set { kindRaw = newValue.rawValue }
+    }
+
+    /// What one unit of this account's currency is worth in JOD. Nil when it isn't known.
+    var jodRate: Decimal? {
+        currency == Money.defaultCurrency ? 1 : jodRateMicros.map(ExchangeRate.decimal)
     }
 
     var openingBalance: Decimal {
@@ -112,6 +120,11 @@ final class LedgerEntry {
     var bankBalanceMinor: Int64?
     /// Bank-reported balance of `toAccount` after this entry (transfers).
     var toBankBalanceMinor: Int64?
+    /// What one unit of the entry's currency was worth in JOD when it was recorded, in millionths.
+    /// Kept here so changing an account's rate doesn't rewrite past spending.
+    var jodRateMicros: Int64?
+    /// What `toAccount` received, when its currency differs from `account`'s (transfers).
+    var toAmountMinor: Int64?
     var rawMessage: String?
     /// For reversals: the entry on the other side of the pair.
     var linkedEntryID: UUID?
@@ -146,6 +159,11 @@ final class LedgerEntry {
     var amount: Decimal {
         get { Money.decimal(amountMinor) }
         set { amountMinor = Money.minor(newValue) }
+    }
+
+    var toAmount: Decimal? {
+        get { toAmountMinor.map(Money.decimal) }
+        set { toAmountMinor = newValue.map(Money.minor) }
     }
 
     var bankBalance: Decimal? {
