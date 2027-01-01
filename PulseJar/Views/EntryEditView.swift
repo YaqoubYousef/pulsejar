@@ -58,6 +58,8 @@ struct EntryEditView: View {
     @State private var rememberMerchant = true
     @State private var errorMessage: String?
     @State private var confirmingDelete = false
+    @State private var directionUnlocked = false
+    @State private var confirmingUnlock = false
     @State private var didPrefill = false
     @State private var showsDetails = false
     @State private var showsAllCategories = false
@@ -117,6 +119,10 @@ struct EntryEditView: View {
     /// Bank-recorded amount, direction and account stay fixed once confirmed. While an entry is still
     /// waiting for review everything can change, since the message may have been read the wrong way.
     private var isLocked: Bool { isBankEntry && mode.entry?.status != .needsReview }
+    /// A confirmed bank entry read the wrong way can still be turned around, after a warning.
+    private var canUnlockDirection: Bool {
+        isLocked && !directionUnlocked && !isAdjustment && purpose != .transfer && mode.entry?.status == .confirmed
+    }
     private var currency: String { primaryAccount?.currency ?? Money.defaultCurrency }
     private var isAdjustment: Bool { mode.entry?.kind == .adjustment }
     private var isAdding: Bool { mode.entry == nil }
@@ -349,6 +355,16 @@ struct EntryEditView: View {
         } message: {
             Text(errorMessage ?? "")
         }
+        .confirmationDialog("Change the direction?", isPresented: $confirmingUnlock, titleVisibility: .visible) {
+            Button(flow == .moneyOut ? "It was money in" : "It was money out") {
+                withAnimation(.snappy) {
+                    directionUnlocked = true
+                    flow = flow == .moneyOut ? .moneyIn : .moneyOut
+                }
+            }
+        } message: {
+            Text("This came from a bank message. Change it only if the message was read the wrong way, or the account may stop matching the bank. Nothing changes until you save.")
+        }
         .confirmationDialog("Delete this transaction?", isPresented: $confirmingDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
                 if let entry = mode.entry {
@@ -412,12 +428,18 @@ struct EntryEditView: View {
     private var amountHeader: some View {
         VStack(spacing: 10) {
             Picker("Direction", selection: $flow) {
-                Text("Out").tag(Flow.moneyOut)
-                Text("In").tag(Flow.moneyIn)
+                Text("Money out").tag(Flow.moneyOut)
+                Text("Money in").tag(Flow.moneyIn)
             }
             .pickerStyle(.segmented)
-            .frame(maxWidth: 180)
-            .disabled(isLocked)
+            .frame(maxWidth: 240)
+            .disabled(isLocked && !directionUnlocked)
+
+            if canUnlockDirection {
+                Button("Wrong direction?") { confirmingUnlock = true }
+                    .font(.footnote)
+                    .buttonStyle(.borderless)
+            }
 
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if isLocked {
